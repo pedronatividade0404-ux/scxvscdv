@@ -201,20 +201,42 @@ export function Checker() {
 }
 
 export function Deposit() {
-  const [amount,setAmount] = useState('45,00');
-  const [message,setMessage] = useState('');
-  const [charge,setCharge] = useState<any>(null);
-  const [busy,setBusy] = useState(false);
+  const [amount, setAmount] = useState('45,00');
+  const [document, setDocument] = useState(''); // Campo para CPF
+  const [message, setMessage] = useState('');
+  const [charge, setCharge] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setMessage(''); setCharge(null);
+    e.preventDefault(); 
+    setBusy(true); 
+    setMessage(''); 
+    setCharge(null);
+
+    // Remove formatação do valor (ex: "45,00" -> 4500)
+    const cleanAmount = amount.replace('.', '').replace(',', '.');
+    const cents = Math.round(Number(cleanAmount) * 100);
+
+    if (isNaN(cents) || cents < 4500) {
+      setMessage('O valor mínimo é R$ 45,00.');
+      setBusy(false);
+      return;
+    }
+
     try {
-      const cents = Math.round(Number(amount.replace(',','.')) * 100);
-      const r = await fetch('/api/deposit', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({amountCents:cents})});
+      const r = await fetch('/api/deposit', {
+        method: 'POST', 
+        headers: {'Content-Type': 'application/json'}, 
+        body: JSON.stringify({ amountCents: cents, payerDocument: document })
+      });
       const j = await r.json();
-      if(!r.ok) throw new Error(j.error);
+      if (!r.ok) throw new Error(j.error);
       setCharge(j);
-    } catch(e) { setMessage(e instanceof Error ? e.message : 'Falha ao criar cobrança'); } finally { setBusy(false); }
+    } catch(err) { 
+      setMessage(err instanceof Error ? err.message : 'Falha ao criar cobrança'); 
+    } finally { 
+      setBusy(false); 
+    }
   }
 
   return (
@@ -224,14 +246,39 @@ export function Deposit() {
         <div className="eyebrow">NOVA COBRANÇA PIX · MISTICPay</div>
         <form onSubmit={submit}>
           <label>Valor em reais (mínimo R$ 45,00)</label>
-          <input value={amount} onChange={e=>setAmount(e.target.value)} inputMode="decimal" required/>
-          <button className="btn" disabled={busy}>{busy ? 'CRIANDO...' : 'GERAR COBRANÇA PIX →'}</button>
+          <input 
+            value={amount} 
+            onChange={e => setAmount(e.target.value)} 
+            inputMode="decimal" 
+            placeholder="Ex: 50,00"
+            required
+          />
+
+          <label>CPF ou CNPJ do Pagador</label>
+          <input 
+            value={document} 
+            onChange={e => setDocument(e.target.value)} 
+            placeholder="Apenas números" 
+            required 
+          />
+
+          <button className="btn" disabled={busy}>
+            {busy ? 'CRIANDO...' : 'GERAR COBRANÇA PIX →'}
+          </button>
         </form>
         {message && <div className="notice error">{message}</div>}
         {charge && (
           <div className="notice success">
             <b>Cobrança criada</b><p>Valor: {brl(charge.amountCents)}</p>
-            {charge.qrCode ? (<><p>PIX copia e cola:</p><div className="qr">{charge.qrCode}</div><button className="btn secondary" style={{marginTop:12}} onClick={() => navigator.clipboard.writeText(charge.qrCode)}>COPIAR PIX</button></>) : (<p>QR Code não retornado pela API.</p>)}
+            {charge.qrCode ? (
+              <>
+                <p>PIX copia e cola:</p>
+                <div className="qr">{charge.qrCode}</div>
+                <button className="btn secondary" style={{marginTop:12}} onClick={() => navigator.clipboard.writeText(charge.qrCode)}>COPIAR PIX</button>
+              </>
+            ) : (
+              <p>QR Code não retornado pela API.</p>
+            )}
           </div>
         )}
       </div>
