@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { getSessionUser } from '@/lib/auth';
 import { readState, writeState } from '@/lib/store';
-import { MisticPay } from 'misticpay';
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,7 +13,7 @@ export async function POST(req: NextRequest) {
     const cents = Number(amountCents);
 
     if (!Number.isInteger(cents) || cents < 4500 || cents > 100000000) {
-      return NextResponse.json({ error: 'Valor inválido. O valor deve ser entre R$ 45,00 e R$ 1.000.000,00.' }, { status: 400 });
+      return NextResponse.json({ error: 'O valor deve ser entre R$ 45,00 e R$ 1.000.000,00.' }, { status: 400 });
     }
 
     const clientId = process.env.MISTICPAY_CLIENT_ID;
@@ -24,42 +23,52 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'MisticPay não configurada.' }, { status: 503 });
     }
 
-    // Inicializa a biblioteca
-    const misticpay = new MisticPay({
-      client_id: clientId,
-      client_secret: clientSecret
-    });
-
     const idem = `nexus-${randomUUID()}`;
     const payerName = user.username || 'Cliente Nexus';
     
-    // Garante um CPF válido
     const finalDocument = payerDocument && payerDocument.replace(/\D/g, '').length >= 11 
       ? payerDocument.replace(/\D/g, '') 
       : '12345678909';
 
-    // Chama a biblioteca para criar o PIX
-    const payload = await misticpay.pix.cashIn({
-      amount: cents / 100,
-      description: `Crédito de carteira NEXUS - ${user.username}`,
-      payerName: payerName,
-      payerDocument: finalDocument,
-      transactionId: idem,
+    // Chamada DIRETA para a URL da imagem que você mandou
+    const authString = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+
+    const response = await fetch('https://api.misticpay.com/api/transactions/create', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Basic ${authString}`,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: cents / 100,
+        payerName: payerName,
+        payerDocument: finalDocument,
+        transactionId: idem,
+        description: `Crédito de carteira NEXUS - ${user.username}`,
+      }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(30000),
     });
 
-    // A biblioteca retorna exatamente a estrutura da imagem que você enviou
-    const data = payload.data; 
+    const payload = await response.json().catch(() => null);
+
+    if (!response.ok || !payload) {
+      console.error('Erro MisticPay (Status ' + response.status + '):', payload);
+      const errorMsg = payload?.message || payload?.error || payload?.details || `Erro HTTP ${response.status}`;
+      return NextResponse.json({ error: String(errorMsg) }, { status: 502 });
+    }
+
+    const data = payload.data;
     
     if (!data || !data.transactionId) {
       console.error('MisticPay não retornou ID. Payload:', payload);
-      return NextResponse.json({ error: 'MisticPay não retornou o ID da cobrança.' }, { status: 502 });
+      return NextResponse.json({ error: 'MisticPay não retornou o ID da transação.' }, { status: 502 });
     }
 
-    // Usa os campos corretos definidos pela biblioteca
     const chargeId = String(data.transactionId);
-    const qr = String(data.copyPaste || data.qrCodeBase64 || '');
+    const qr = String(data.copyPaste || '');
 
-    // Salva no banco
     const s = await readState();
     s.transactions.push({
       id: randomUUID(),
@@ -77,7 +86,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       chargeId,
-      qrCode: qr, // Envia o "copia e cola" para o frontend
+      qrCode: qr,
       amountCents: cents,
     });
 
