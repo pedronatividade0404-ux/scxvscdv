@@ -78,7 +78,6 @@ export function AppShell({active, children}:{active:string; children:React.React
     ['dashboard', 'Dashboard', '/dashboard', LayoutDashboard],
     ['deposit', 'Adicionar saldo', '/deposit', PlusCircle],
     ['checker', 'Card Checker', '/checker', ShieldCheck],
-    ['sandbox', 'Sandbox', '/sandbox', Activity],
     ['history', 'Histórico', '/history', Clock3]
   ] as const;
 
