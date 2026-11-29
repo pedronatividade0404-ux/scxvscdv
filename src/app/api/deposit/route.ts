@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Valida o valor recebido
-    const { amountCents } = await req.json();
+    const { amountCents, payerDocument } = await req.json();
     const cents = Number(amountCents);
 
     if (!Number.isInteger(cents) || cents < 4500 || cents > 100000000) {
@@ -63,8 +63,9 @@ export async function POST(req: NextRequest) {
     // ⚠️ ATENÇÃO: A MisticPay exige um CPF VÁLIDO para gerar o PIX.
     // Como seu sistema ainda não coleta CPF, usamos um CPF de teste matematicamente válido.
     // Em produção, você DEVE adicionar um campo de CPF no formulário e passar o valor real aqui.
-    const payerDocument = '12345678909'; 
     const payerName = user.username || 'Cliente Nexus';
+// Usa o CPF enviado pelo usuário ou um padrão se estiver vazio
+    const finalDocument = payerDocument || '12345678909';
 
     const response = await fetch('https://api.misticpay.com/v1/pix/cash-in', {
       method: 'POST',
