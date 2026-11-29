@@ -242,7 +242,7 @@ export function Deposit() {
     <>
       <header className="heading"><div><div className="eyebrow">WALLET / 02</div><h1>Adicionar saldo<span className="period">.</span></h1><p>Adicione fundos à sua carteira usando PIX.</p></div></header>
       <div className="panel form">
-        <div className="eyebrow">NOVA COBRANÇA PIX · MISTICPay</div>
+        <div className="eyebrow">NOVA COBRANÇA PIX</div>
         <form onSubmit={submit}>
           <label>Valor em reais (mínimo R$ 45,00)</label>
           <input 
@@ -281,7 +281,6 @@ export function Deposit() {
           </div>
         )}
       </div>
-      <div className="notice">O saldo só será creditado após confirmação do webhook assinado da MisticPay.</div>
     </>
   );
 }
