@@ -172,7 +172,7 @@ export function Checker() {
     <>
       <header className="heading">
         <div><div className="eyebrow">VALIDATION / 05</div><h1>Card Checker<span className="period">.</span></h1><p>Valide cartões em lote. LIVE R$ 1,00 · DEAD/UNKNOWN R$ 0,50.</p></div>
-        <div className="status">CHKR.CC GATEWAY</div>
+        <div className="status">CC GATEWAY</div>
       </header>
       <div className="panel form">
         <div className="eyebrow">NOVA VALIDAÇÃO</div>
