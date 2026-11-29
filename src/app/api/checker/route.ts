@@ -13,69 +13,101 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Nenhum cartão enviado.' }, { status: 400 });
     }
 
-    if (!process.env.CHKR_API_KEY) {
+    const apiKey = process.env.CHKR_API_KEY;
+    if (!apiKey) {
       return NextResponse.json({ error: 'CHKR_API_KEY não configurada no Vercel.' }, { status: 503 });
     }
 
     const state = await readState();
-    const freshUser = state.users.find(u => u.id === user.id)!;
+    const freshUser = state.users.find(u => u.id === user.id);
+    if (!freshUser) return NextResponse.json({ error: 'Usuário não encontrado.' }, { status: 404 });
+
     const results = [];
     let totalDeducted = 0;
     
-    // Preços baseados no status (em centavos)
+    // Preços
     const prices = { LIVE: 100, DEAD: 50, UNKNOWN: 50 };
 
     for (const card of cards) {
-      // Chama a API da chkr.cc
-      const response = await fetch('https://console.chkr.cc/card', {
-        method: 'POST',
-        headers: {
-          'X-API-Key': process.env.CHKR_API_KEY,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ data: card })
-      });
+      try {
+        // Faz a chamada para a API do Checker
+        const response = await fetch('https://console.chkr.cc/card', {
+          method: 'POST',
+          headers: {
+            'X-API-Key': apiKey,
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: JSON.stringify({ data: card }),
+        });
 
-      const data = await response.json();
-      
-      let status = 'UNKNOWN';
-      let bin = '';
+        const data = await response.json();
+        
+        let status = 'UNKNOWN';
+        let bin = '';
+        let message = 'Falha na comunicação.';
 
-      if (data.code === 1) {
-        status = data.status.toUpperCase(); // Live, Dead, Unknown
-        if (data.card) {
-          bin = [data.card.bank, data.card.type, data.card.category].filter(Boolean).join(' - ');
+        // A API retorna { code: 1, status: "Live", message: "...", card: {...} }
+        if (data.code === 1 && data.status) {
+          status = data.status.toUpperCase();
+          message = data.message || 'Aprovado';
+          
+          if (data.card) {
+            bin = [data.card.bank, data.card.type, data.card.category].filter(Boolean).join(' - ');
+          }
+        } else if (data.message) {
+          message = data.message; // Ex: "Saldo insuficiente na API" ou "Cartão inválido"
         }
+
+        // Garante que o status seja um dos permitidos
+        if (!['LIVE', 'DEAD', 'UNKNOWN'].includes(status)) {
+          status = 'UNKNOWN';
+        }
+
+        const price = prices[status as keyof typeof prices] || prices.UNKNOWN;
+
+        // Se o saldo do usuário acabar no meio do lote
+        if (freshUser.balanceCents < price) {
+          results.push({ 
+            card: card.substring(0,6) + '****' + card.slice(-4), 
+            status: 'SKIPPED', 
+            bin: 'Saldo insuficiente' 
+          });
+          continue; 
+        }
+
+        // Debita o saldo
+        freshUser.balanceCents -= price;
+        totalDeducted += price;
+
+        const maskedCard = card.substring(0,6) + '*'.repeat(Math.max(0, card.length - 10)) + card.slice(-4);
+        
+        results.push({ card: maskedCard, status, bin });
+
+        // Salva no histórico de transações
+        state.transactions.push({
+          id: randomUUID(),
+          userId: user.id,
+          type: 'card_check',
+          amountCents: -price,
+          description: `Card Checker — ${status} (${message})`,
+          externalId: maskedCard,
+          createdAt: new Date().toISOString()
+        });
+
+      } catch (err) {
+        // Se der erro de rede, cai aqui e cobra 50 centavos
+        const maskedCard = card.substring(0,6) + '*'.repeat(Math.max(0, card.length - 10)) + card.slice(-4);
+        results.push({ card: maskedCard, status: 'UNKNOWN', bin: 'Erro de rede' });
+        freshUser.balanceCents -= 50;
+        totalDeducted += 50;
       }
-
-      const price = prices[status as keyof typeof prices] || prices.UNKNOWN;
-
-      // Se o saldo acabar no meio do lote
-      if (freshUser.balanceCents < price) {
-        results.push({ card: card.substring(0,6)+'****'+card.slice(-4), status: 'SKIPPED', bin: 'Saldo insuficiente' });
-        continue;
-      }
-
-      freshUser.balanceCents -= price;
-      totalDeducted += price;
-
-      const maskedCard = card.substring(0,6) + '*'.repeat(Math.max(0, card.length - 10)) + card.slice(-4);
-      
-      results.push({ card: maskedCard, status, bin });
-
-      // Salva no histórico de transações
-      state.transactions.push({
-        id: randomUUID(),
-        userId: user.id,
-        type: 'card_check',
-        amountCents: -price,
-        description: `Card Checker — ${status}`,
-        externalId: maskedCard,
-        createdAt: new Date().toISOString()
-      });
     }
 
-    await writeState(state);
+    // Salva as alterações no Vercel Blob (saldo e transações)
+    if (totalDeducted > 0) {
+      await writeState(state);
+    }
 
     return NextResponse.json({
       success: true,
