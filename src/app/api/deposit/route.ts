@@ -5,24 +5,24 @@ import { readState, writeState } from '@/lib/store';
 
 export async function POST(req: NextRequest) {
   try {
-    // 1. Verifica se o usuário está logado
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
     }
 
-    // 2. Valida o valor recebido
-    const { amountCents, payerDocument } = await req.json();
+    // Lê os dados enviados pelo frontend
+    const body = await req.json();
+    const { amountCents, payerDocument } = body;
     const cents = Number(amountCents);
 
+    // Validação do valor
     if (!Number.isInteger(cents) || cents < 4500 || cents > 100000000) {
       return NextResponse.json(
-        { error: 'O valor deve ser entre R$ 45,00 e R$ 1.000.000,00.' },
+        { error: `Valor inválido: ${amountCents}. O valor deve ser entre R$ 45,00 e R$ 1.000.000,00.` },
         { status: 400 }
       );
     }
 
-    // 3. Verifica as credenciais da MisticPay
     const clientId = process.env.MISTICPAY_CLIENT_ID;
     const clientSecret = process.env.MISTICPAY_CLIENT_SECRET;
 
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Autenticação na MisticPay (OAuth 2.0)
+    // 1. Autenticação na MisticPay (OAuth 2.0)
     const authResponse = await fetch('https://api.misticpay.com/oauth/token', {
       method: 'POST',
       headers: { 
@@ -59,13 +59,10 @@ export async function POST(req: NextRequest) {
     const token = authData.access_token;
     const idem = `nexus-${randomUUID()}`;
 
-    // 5. Cria a cobrança PIX
-    // ⚠️ ATENÇÃO: A MisticPay exige um CPF VÁLIDO para gerar o PIX.
-    // Como seu sistema ainda não coleta CPF, usamos um CPF de teste matematicamente válido.
-    // Em produção, você DEVE adicionar um campo de CPF no formulário e passar o valor real aqui.
+    // 2. Cria a cobrança PIX
+    // Usa o CPF enviado pelo frontend. Se não vier, usa um CPF de teste válido para não dar erro na MisticPay.
     const payerName = user.username || 'Cliente Nexus';
-// Usa o CPF enviado pelo usuário ou um padrão se estiver vazio
-    const finalDocument = payerDocument || '12345678909';
+    const finalDocument = payerDocument && payerDocument.replace(/\D/g, '').length >= 11 ? payerDocument : '12345678909';
 
     const response = await fetch('https://api.misticpay.com/v1/pix/cash-in', {
       method: 'POST',
@@ -76,10 +73,10 @@ export async function POST(req: NextRequest) {
         'X-Idempotency-Key': idem,
       },
       body: JSON.stringify({
-        amount: cents / 100, // A MisticPay espera o valor em reais (float). Ex: 45.00
+        amount: cents / 100, // MisticPay espera o valor em reais (ex: 45.00)
         description: `Crédito de carteira NEXUS - ${user.username}`,
         payerName: payerName,
-        payerDocument: payerDocument,
+        payerDocument: finalDocument,
         transactionId: idem,
       }),
       cache: 'no-store',
@@ -89,14 +86,12 @@ export async function POST(req: NextRequest) {
     const payload = await response.json().catch(() => null);
 
     if (!response.ok || !payload) {
-      // Log para você ver o erro exato nos logs da Vercel
       console.error('Erro MisticPay (Status ' + response.status + '):', payload);
-      
       const errorMsg = payload?.message || payload?.error || payload?.details || `MisticPay HTTP ${response.status}`;
       return NextResponse.json({ error: String(errorMsg) }, { status: 502 });
     }
 
-    // 6. Extrai os dados da resposta
+    // 3. Extrai os dados da resposta
     const data = payload.data || payload;
     const chargeId = String(data.id || data.charge_id || data.transactionId || '');
     const qr = String(data.qrCode || data.qr_code || data.copyPaste || data.pixCopiaECola || '');
@@ -106,7 +101,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'MisticPay não retornou o ID da cobrança. Verifique o log.' }, { status: 502 });
     }
 
-    // 7. Salva a transação pendente no banco de dados (Vercel Blob)
+    // 4. Salva no banco (Vercel Blob)
     const s = await readState();
     s.transactions.push({
       id: randomUUID(),
@@ -121,7 +116,7 @@ export async function POST(req: NextRequest) {
     });
     await writeState(s);
 
-    // 8. Retorna o QR Code para o frontend
+    // 5. Retorna para o frontend
     return NextResponse.json({
       success: true,
       chargeId,
